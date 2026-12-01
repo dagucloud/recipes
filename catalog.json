@@ -2,6 +2,32 @@
   "schemaVersion": 1,
   "recipes": [
     {
+      "id": "chrome-cdp-preflight",
+      "title": "Check remote Chrome before a browser job",
+      "summary": "Verify that a secure Chrome DevTools Protocol endpoint can answer a browser-level command before you run browser tests.",
+      "category": "monitoring-alerting",
+      "tags": [
+        "chrome",
+        "cdp",
+        "health-check",
+        "browser-tests"
+      ],
+      "author": "langyi-ship-it",
+      "minDaguVersion": "2.13.0",
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "prerequisites": [
+        "Node.js 24.22.1 on the Dagu worker PATH",
+        "A secure Chrome or Chromium browser-level WebSocket endpoint"
+      ],
+      "validatedWith": "2.13.0",
+      "workflow": "description: Verify that a secure Chrome DevTools Protocol endpoint can answer Browser.getVersion.\n\nsecrets:\n  - name: CHROME_CDP_URL\n    provider: env\n    key: CHROME_CDP_URL\n\nsteps:\n  - id: probe_browser\n    run: |\n      #!/bin/sh\n      set -eu\n      node --input-type=module <<'NODE'\n      async function getBrowserVersion(endpoint) {\n        let url;\n        try {\n          url = new URL(endpoint);\n        } catch {\n          throw new Error('Set CHROME_CDP_URL to a valid secure browser-level WebSocket URL.');\n        }\n        if (url.protocol !== 'wss:' || url.username || url.password || url.hash) {\n          throw new Error('Set CHROME_CDP_URL to a secure browser-level WebSocket URL.');\n        }\n\n        let socket;\n        try {\n          socket = new WebSocket(url);\n        } catch {\n          throw new Error('Could not open the remote Chrome WebSocket.');\n        }\n\n        let deadline;\n        try {\n          return await new Promise((resolve, reject) => {\n            deadline = setTimeout(() => reject(new Error('Chrome did not answer within 10 seconds.')), 10000);\n            socket.addEventListener('error', () => reject(new Error('Could not connect to remote Chrome.')), { once: true });\n            socket.addEventListener('close', () => reject(new Error('Chrome closed the connection before responding.')), { once: true });\n            socket.addEventListener('open', () => {\n              try {\n                socket.send(JSON.stringify({ id: 1, method: 'Browser.getVersion' }));\n              } catch {\n                reject(new Error('Could not send the Chrome version command.'));\n              }\n            }, { once: true });\n            socket.addEventListener('message', event => {\n              let message;\n              try {\n                message = JSON.parse(event.data);\n              } catch {\n                reject(new Error('The endpoint returned an invalid CDP message.'));\n                return;\n              }\n              if (message?.id !== 1) return;\n              const product = message.result?.product;\n              if (typeof product !== 'string' || !/^(Chrome|HeadlessChrome|Chromium)\\/[0-9]+(\\.[0-9]+)*$/.test(product)) {\n                reject(new Error('The endpoint did not return a Chrome product version.'));\n                return;\n              }\n              resolve(product);\n            });\n          });\n        } finally {\n          clearTimeout(deadline);\n          socket.close();\n        }\n      }\n\n      try {\n        const product = await getBrowserVersion(process.env.CHROME_CDP_URL);\n        console.log(JSON.stringify({ ready: true, product }));\n      } catch (error) {\n        console.error(error.message);\n        process.exitCode = 1;\n      }\n      NODE\n",
+      "readme": "# Check remote Chrome before a browser job\n\nRun this check immediately before a test that attaches to an existing Chrome desktop. It separates a broken debugging connection from a failed browser test and reports whether Chrome answered a real protocol command.\n\n## Prerequisites\n\n- Dagu 2.13.0 or newer.\n- Node.js 24.22.1 available on the Dagu worker PATH.\n- Network access to a browser-level CDP endpoint from your desktop or browser provider. For Cloudbrowser, resume the intended browser and provision its secure CDP URL using the [Cloudbrowser connection guide](https://cloudbrowser.tv/docs/connections).\n\n## Inputs and secrets\n\nSet `CHROME_CDP_URL` in the Dagu process environment. Use the full `wss://` browser endpoint, including its path and any query string. The URL can grant browser control. Store it as a secret and avoid copying it into job arguments or logs.\n\n## What it changes\n\nThe workflow opens a WebSocket, sends `Browser.getVersion`, prints the Chrome product and version, then disconnects. It opens no tabs and makes no browser lifecycle calls. A successful probe briefly counts as a client connection on services with idle-based pausing. Run it before jobs that already need the browser running.\n\n## Verify\n\nRun the workflow against a browser you have started and check for `\"ready\":true` and a Chrome version. Then run against the same URL while that browser is intentionally paused. The run should fail within the connection timeout and leave the browser paused.\n\n## Recovery\n\nCheck that the browser was started, that the endpoint and its credential are still valid, and that the worker can reach it over TLS. Retry the workflow after fixing the connection.\n",
+      "sourceUrl": "https://github.com/dagucloud/recipes/tree/main/recipes/chrome-cdp-preflight"
+    },
+    {
       "id": "dbt-scheduled-run",
       "title": "Schedule a dbt build with artifacts",
       "summary": "Run a pinned dbt adapter on a schedule and keep dbt target and log files as Dagu run artifacts.",
