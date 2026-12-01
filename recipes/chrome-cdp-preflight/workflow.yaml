@@ -1,0 +1,75 @@
+description: Verify that a secure Chrome DevTools Protocol endpoint can answer Browser.getVersion.
+
+secrets:
+  - name: CHROME_CDP_URL
+    provider: env
+    key: CHROME_CDP_URL
+
+steps:
+  - id: probe_browser
+    run: |
+      #!/bin/sh
+      set -eu
+      node --input-type=module <<'NODE'
+      async function getBrowserVersion(endpoint) {
+        let url;
+        try {
+          url = new URL(endpoint);
+        } catch {
+          throw new Error('Set CHROME_CDP_URL to a valid secure browser-level WebSocket URL.');
+        }
+        if (url.protocol !== 'wss:' || url.username || url.password || url.hash) {
+          throw new Error('Set CHROME_CDP_URL to a secure browser-level WebSocket URL.');
+        }
+
+        let socket;
+        try {
+          socket = new WebSocket(url);
+        } catch {
+          throw new Error('Could not open the remote Chrome WebSocket.');
+        }
+
+        let deadline;
+        try {
+          return await new Promise((resolve, reject) => {
+            deadline = setTimeout(() => reject(new Error('Chrome did not answer within 10 seconds.')), 10000);
+            socket.addEventListener('error', () => reject(new Error('Could not connect to remote Chrome.')), { once: true });
+            socket.addEventListener('close', () => reject(new Error('Chrome closed the connection before responding.')), { once: true });
+            socket.addEventListener('open', () => {
+              try {
+                socket.send(JSON.stringify({ id: 1, method: 'Browser.getVersion' }));
+              } catch {
+                reject(new Error('Could not send the Chrome version command.'));
+              }
+            }, { once: true });
+            socket.addEventListener('message', event => {
+              let message;
+              try {
+                message = JSON.parse(event.data);
+              } catch {
+                reject(new Error('The endpoint returned an invalid CDP message.'));
+                return;
+              }
+              if (message?.id !== 1) return;
+              const product = message.result?.product;
+              if (typeof product !== 'string' || !/^(Chrome|HeadlessChrome|Chromium)\/[0-9]+(\.[0-9]+)*$/.test(product)) {
+                reject(new Error('The endpoint did not return a Chrome product version.'));
+                return;
+              }
+              resolve(product);
+            });
+          });
+        } finally {
+          clearTimeout(deadline);
+          socket.close();
+        }
+      }
+
+      try {
+        const product = await getBrowserVersion(process.env.CHROME_CDP_URL);
+        console.log(JSON.stringify({ ready: true, product }));
+      } catch (error) {
+        console.error(error.message);
+        process.exitCode = 1;
+      }
+      NODE

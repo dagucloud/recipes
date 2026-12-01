@@ -1,0 +1,11 @@
+{
+  "id": "chrome-cdp-preflight",
+  "title": "Check remote Chrome before a browser job",
+  "summary": "Verify that a secure Chrome DevTools Protocol endpoint can answer a browser-level command before you run browser tests.",
+  "category": "monitoring-alerting",
+  "tags": ["chrome", "cdp", "health-check", "browser-tests"],
+  "author": "langyi-ship-it",
+  "minDaguVersion": "2.13.0",
+  "platforms": ["linux", "macos"],
+  "prerequisites": ["Node.js 24.22.1 on the Dagu worker PATH", "A secure Chrome or Chromium browser-level WebSocket endpoint"]
+}
